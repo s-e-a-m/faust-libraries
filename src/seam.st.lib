@@ -7,6 +7,7 @@
 //
 // * [References](#references)
 // * [S.T.OOGE mk2g](#stooge-mk2g)
+// * [BASTONE](#bastone)
 //
 // ## References
 //
@@ -163,4 +164,172 @@ with {
     a1f = d(r1);
     a2f = d(r2);
     a3f = d(r3);
+};
+
+//================================== BASTONE =================================
+// BASTONE: the generic decoder of the STONE family. The same chain as
+// BASTOOGE with a body model chosen among the measured ones, and four blocks
+// that BASTOOGE does not have: the difference block on W (after the bell and
+// the all-pass), the common block on the four faces (after the matrix), the
+// piece/room parametric (after the common block), and a Linkwitz-Riley
+// high-pass for a subwoofer. Design: seam-ltm,
+// docs/superpowers/specs/2026-11-25-seam-hub-design.md, section 6.
+//
+// ```
+// AmbiX -+- W ------- bell(fc) -> all-pass(fc) -> [difference] -+
+//        +- X, Y, Z - high-pass LR4(fc) ------------------------+- matrix - [common] - [piece/room] - [sub high-pass] - 4 faces
+// ```
+//
+// Bodies: 1 = S.T.ONE, 2 = S.T.OOGE mk2g. The S.T.ONE table comes from the
+// measurement by modes of 2026-11-19 (dream-stone, private repository:
+// logs/2026-11-19-stone-modi-bastone.md, data/stone-bastone.dat): the
+// dipole/W ratio of the smooth MDF tetrahedron with SICA Z002310 cones
+// follows the same model as mk2g's with f1 = 344 Hz (RMS 1.9 dB between 250
+// and 6300 Hz); the bell is fitted to it exactly as `mk2g_bell` was.
+//============================================================================
+
+//-------------------------------`(stt.)stone_bell`----------------------------
+// Bell parameters of the W correction of S.T.ONE for a cut frequency, with
+// the arithmetic of `mk2g_bell` and the S.T.ONE rows (f1 = 344 Hz).
+//
+// #### Usage
+// ```
+// stone_bell(fc) : f0, q, g_db
+// ```
+//
+// #### Test
+// ```
+// stt = library("seam.st.lib");
+// stone_bell_test = stt.stone_bell(160);
+// ```
+//----------------------------------------------------------------------------
+stone_bell(fc) = f0, q, g
+with {
+    c = max(mk2g_cut_min, min(mk2g_cut_max, fc));
+    u = max(0, min(15, 15 * log(c / 100) / log(2.5)));
+    i = int(min(u, 14));
+    t = u - i;
+    lo(lst) = lst : ba.selectn(16, i);
+    hi(lst) = lst : ba.selectn(16, i + 1);
+    lerp(a, b) = (1 - t) * a + t * b;
+    f0 = exp(lerp(log(lo(f0_tab)), log(hi(f0_tab))));
+    q = lerp(lo(q_tab), hi(q_tab));
+    g = lerp(lo(g_tab), hi(g_tab));
+    f0_tab = (
+    219.273, 228.735, 238.677, 249.129,
+    260.123, 271.696, 283.885, 296.733,
+    310.283, 324.583, 339.686, 355.646,
+    372.526, 390.387, 409.301, 429.342);
+    q_tab = (
+    0.844296, 0.855008, 0.865483, 0.875691,
+    0.885578, 0.895144, 0.904321, 0.913098,
+    0.921439, 0.929319, 0.936702, 0.94357,
+    0.949907, 0.955696, 0.96092, 0.965584);
+    g_tab = (
+    -4.79537, -4.53648, -4.28414, -4.03865,
+    -3.80022, -3.56919, -3.34572, -3.13009,
+    -2.92249, -2.7231, -2.53206, -2.3495,
+    -2.1755, -2.01012, -1.85335, -1.70518);
+};
+
+//-------------------------------`(stt.)body_bell`-----------------------------
+// Bell parameters for a body model: 1 = S.T.ONE, any other value S.T.OOGE
+// mk2g. Both tables cover the same cut range, 100 to 250 Hz.
+//
+// #### Usage
+// ```
+// body_bell(body, fc) : f0, q, g_db
+// ```
+//----------------------------------------------------------------------------
+body_bell(body, fc) = pick(0), pick(1), pick(2)
+with {
+    pick(k) = select2(body == 1, mk2g_bell(fc) : ba.selector(k, 3),
+                                 stone_bell(fc) : ba.selector(k, 3));
+};
+
+//-------------------------------`(stt.)section`-------------------------------
+// One second-order, minimum-phase section: 1 peaking (`fi.svf.bell`), 2 low
+// shelf (`fi.svf.ls`), 3 high shelf (`fi.svf.hs`), anything else the empty
+// slot (a wire). The type must be known at compile time. These are the
+// types of the hub's `sections` proposal (SeamHubSectionType).
+//
+// #### Usage
+// ```
+// _ : section(type, f, q, g_db) : _
+// ```
+//----------------------------------------------------------------------------
+section(type, f, q, g) = sel(type)
+with {
+    sel = case {
+        (1) => fi.svf.bell(f, q, g);
+        (2) => fi.svf.ls(f, q, g);
+        (3) => fi.svf.hs(f, q, g);
+        (t) => _;
+    };
+};
+
+//-------------------------------`(stt.)sections`------------------------------
+// A cascade of sections, in order, from a flat list of (type, f, q, g_db)
+// quadruples. The empty block is `(0,0,0,0)`, one empty slot. The C++ port
+// (seam-ltm, seam_sections.h) also sanitizes its input (Q in 0.1..20, gain
+// in -24..+24 dB, f in 10 Hz..0.45 fs); the specification assumes values
+// already inside those ranges.
+//
+// #### Usage
+// ```
+// _ : sections((1,111,2,-6, 3,16000,0.7,6)) : _
+// ```
+//----------------------------------------------------------------------------
+sections(lst) = seq(i, ba.count(lst) / 4, section(ba.take(4 * i + 1, lst), ba.take(4 * i + 2, lst),
+                                                  ba.take(4 * i + 3, lst), ba.take(4 * i + 4, lst)));
+
+//-------------------------------`(stt.)sub_hp`--------------------------------
+// The high-pass for a subwoofer: a fourth-order Linkwitz-Riley, two
+// Butterworth SVF sections at `hz`, that a subwoofer's LR4 low-pass at the
+// same frequency matches. Both branches are computed; `on` chooses.
+//
+// #### Usage
+// ```
+// _ : sub_hp(on, hz) : _
+// ```
+//----------------------------------------------------------------------------
+sub_hp(on, hz) = _ <: select2(on != 0, _, fi.svf.hp(hz, sqrt(0.5)) : fi.svf.hp(hz, sqrt(0.5)));
+
+//-------------------------------`(stt.)bastone`-------------------------------
+// Full BASTONE chain. The test selector and the dipole high-pass are those of
+// `bastooge`; the bell comes from `body_bell`; bypass removes the bell, the
+// all-pass, the high-passes, the difference, common and piece/room blocks,
+// and keeps the matrix and the sub high-pass, which belongs to the system.
+// With body 2, every block `(0,0,0,0)` and the sub off it is `bastooge`.
+//
+// #### Usage
+// ```
+// a0, a1, a2, a3 : bastone(body, fc, test, bypass, diff, common, piece, subon, subhz) : lfu, rfd, rbu, lbd
+// ```
+// Where:
+//
+// * `body`: 1 S.T.ONE, 2 S.T.OOGE mk2g
+// * `fc`, `test`, `bypass`: as in `bastooge`
+// * `diff`, `common`, `piece`: lists of sections for `sections`
+// * `subon`, `subhz`: the sub high-pass switch and frequency (40..200 Hz)
+//----------------------------------------------------------------------------
+bastone(body, fc, test, bypass, diff, common, piece, subon, subhz, a0, a1, a2, a3) =
+    sam.bamodulex(w, a1f, a2f, a3f) : par(i, 4, post)
+with {
+    s = 2 * a0;
+    r0 = select2(test == 0, select2(test == 1, 0, s), a0);
+    r1 = select2(test == 0, select2(test == 3, 0, s), a1);
+    r2 = select2(test == 0, select2(test == 4, 0, s), a2);
+    r3 = select2(test == 0, select2(test == 2, 0, s), a3);
+    f0 = body_bell(body, fc) : _, !, !;
+    q = body_bell(body, fc) : !, _, !;
+    g = body_bell(body, fc) : !, !, _;
+    wf = r0 : fi.svf.bell(f0, q, g) : fi.svf.ap(fc, sqrt(0.5)) : sections(diff);
+    w = select2(bypass != 0, wf, r0);
+    d(v) = select2(bypass != 0, v : bastooge_d(fc), v);
+    // ACN order: a1 = Y, a2 = Z, a3 = X
+    a1f = d(r1);
+    a2f = d(r2);
+    a3f = d(r3);
+    post = _ <: select2(bypass != 0, sections(common) : sections(piece), _) : sub_hp(subon, subhz);
 };
