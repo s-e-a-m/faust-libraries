@@ -283,6 +283,20 @@ with {
 sections(lst) = seq(i, ba.count(lst) / 4, section(ba.take(4 * i + 1, lst), ba.take(4 * i + 2, lst),
                                                   ba.take(4 * i + 3, lst), ba.take(4 * i + 4, lst)));
 
+//-------------------------------`(stt.)gsections`-----------------------------
+// A calibration block: a broadband gain `g` in dB, then `sections(lst)`.
+// The gain is the common block's headroom offset (seam-ltm plan 4: the fit
+// normalises the block so its highest gain is 0 dB), always <= 0 from the
+// fit; the difference block's is 0. The C++ (seam_sections.h, CalBlock)
+// applies it before the cascade too.
+//
+// #### Usage
+// ```
+// _ : gsections(-3.5, (1,111,2,-6)) : _
+// ```
+//----------------------------------------------------------------------------
+gsections(g, lst) = *(ba.db2linear(g)) : sections(lst);
+
 //-------------------------------`(stt.)sub_hp`--------------------------------
 // The high-pass for a subwoofer: a fourth-order Linkwitz-Riley, two
 // Butterworth SVF sections at `hz`, that a subwoofer's LR4 low-pass at the
@@ -300,20 +314,22 @@ sub_hp(on, hz) = _ <: select2(on != 0, _, fi.svf.hp(hz, sqrt(0.5)) : fi.svf.hp(h
 // `bastooge`; the bell comes from `body_bell`; bypass removes the bell, the
 // all-pass, the high-passes, the difference, common and piece/room blocks,
 // and keeps the matrix and the sub high-pass, which belongs to the system.
-// With body 2, every block `(0,0,0,0)` and the sub off it is `bastooge`.
+// With body 2, every block `(0,0,0,0)`, both gains 0 and the sub off it is
+// `bastooge`.
 //
 // #### Usage
 // ```
-// a0, a1, a2, a3 : bastone(body, fc, test, bypass, diff, common, piece, subon, subhz) : lfu, rfd, rbu, lbd
+// a0, a1, a2, a3 : bastone(body, fc, test, bypass, dg, diff, cg, common, piece, subon, subhz) : lfu, rfd, rbu, lbd
 // ```
 // Where:
 //
 // * `body`: 1 S.T.ONE, 2 S.T.OOGE mk2g
 // * `fc`, `test`, `bypass`: as in `bastooge`
+// * `dg`, `cg`: the broadband gains in dB of the difference and common blocks
 // * `diff`, `common`, `piece`: lists of sections for `sections`
 // * `subon`, `subhz`: the sub high-pass switch and frequency (40..200 Hz)
 //----------------------------------------------------------------------------
-bastone(body, fc, test, bypass, diff, common, piece, subon, subhz, a0, a1, a2, a3) =
+bastone(body, fc, test, bypass, dg, diff, cg, common, piece, subon, subhz, a0, a1, a2, a3) =
     sam.bamodulex(w, a1f, a2f, a3f) : par(i, 4, post)
 with {
     s = 2 * a0;
@@ -324,12 +340,12 @@ with {
     f0 = body_bell(body, fc) : _, !, !;
     q = body_bell(body, fc) : !, _, !;
     g = body_bell(body, fc) : !, !, _;
-    wf = r0 : fi.svf.bell(f0, q, g) : fi.svf.ap(fc, sqrt(0.5)) : sections(diff);
+    wf = r0 : fi.svf.bell(f0, q, g) : fi.svf.ap(fc, sqrt(0.5)) : gsections(dg, diff);
     w = select2(bypass != 0, wf, r0);
     d(v) = select2(bypass != 0, v : bastooge_d(fc), v);
     // ACN order: a1 = Y, a2 = Z, a3 = X
     a1f = d(r1);
     a2f = d(r2);
     a3f = d(r3);
-    post = _ <: select2(bypass != 0, sections(common) : sections(piece), _) : sub_hp(subon, subhz);
+    post = _ <: select2(bypass != 0, gsections(cg, common) : sections(piece), _) : sub_hp(subon, subhz);
 };
