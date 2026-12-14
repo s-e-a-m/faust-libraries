@@ -174,14 +174,19 @@ m2xhgr(g1, g2, g3) = sdw.haarmn(1) : hgain(g1, g2, g3);
 //----------------------------------------------- STEREO -> AMBIX (HAAR) ---
 // Stereo (L,R) to first-order AmbiX via Haar. The SAME three gains feed both
 // banks — the sharing rule is the argument forwarding, nothing more.
-// divergence/yaw/pitch/roll in radians. SEAM-LTM LR2XHGR plugin.
-lr2xhgr(divergence, yaw, pitch, roll, g1, g2, g3) =
+// `divergence` is the HALF of the inner angle between L and R, in radians:
+// L turns by +divergence, R by -divergence. The inner angle needs only
+// 0–180°: beyond it lies the mirror image (L and R swapped), which no
+// rotation makes. Rotation is applied separately, after the sum, with
+// rotateYPR (as for m2xhgr): yaw, pitch and roll then rotate the whole
+// scene. SEAM-LTM LR2XHGR plugin:  lr2xhgr(div, g1, g2, g3) : rotateYPR(y, p, r).
+// (Until 2026-12, pitch and roll acted on each channel before the sum.)
+lr2xhgr(divergence, g1, g2, g3) =
     par(i, 2, m2xhgr(g1, g2, g3)) :
-    rotateYPR(divergence,   pitch, roll),
-    rotateYPR(0 - divergence, pitch, roll)
-    :> si.bus(4) :
-    rotateYPR(yaw, 0, 0);
-//process = (no.noise, no.noise) : lr2xhgr(ma.PI/2, 0, 0, 0, 1, 1, 1);
+    rotateYPR(divergence,   0, 0),
+    rotateYPR(0 - divergence, 0, 0)
+    :> si.bus(4);
+//process = (no.noise, no.noise) : lr2xhgr(ma.PI/4, 1, 1, 1) : rotateYPR(0, 0, 0);
 //
 //------------------------------------------------ A-FORMAT -> AMBIX (ACN) ---
 // Tetrahedral microphone A-format (LFU,RFD,RBU,LBD) -> First-order AmbiX
