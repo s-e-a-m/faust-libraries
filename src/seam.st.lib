@@ -311,25 +311,33 @@ sub_hp(on, hz) = _ <: select2(on != 0, _, fi.svf.hp(hz, sqrt(0.5)) : fi.svf.hp(h
 
 //-------------------------------`(stt.)bastone`-------------------------------
 // Full BASTONE chain. The test selector and the dipole high-pass are those of
-// `bastooge`; the bell comes from `body_bell`; bypass removes the bell, the
-// all-pass, the high-passes, the difference, common and piece/room blocks,
-// and keeps the matrix and the sub high-pass, which belongs to the system.
-// With body 2, every block `(0,0,0,0)`, both gains 0 and the sub off it is
-// `bastooge`.
+// `bastooge`; the bell comes from `body_bell`. `flat` takes the corrections
+// of the place out: the difference block becomes `*(gw)`, the common and
+// piece/room blocks become `*(gf)`. It keeps the bell (the instrument), the
+// all-pass and the dipole high-passes (the pair keeps W in phase with the
+// dipoles), the matrix and the sub high-pass (the system). `gw` and `gf` are
+// linear gains the decoder chooses so that FLAT keeps the level (their power
+// on pink noise as it reaches the blocks; seam-ltm, seam_decoder_flat.h and
+// docs/superpowers/specs/2026-12-14-bastone-flat-design.md): what FLAT does
+// is here, how its level is chosen is a control computation, not a signal.
+// With body 2, every block `(0,0,0,0)`, both block gains 0, flat 0 and the
+// sub off it is `bastooge` with its bypass off.
 //
 // #### Usage
 // ```
-// a0, a1, a2, a3 : bastone(body, fc, test, bypass, dg, diff, cg, common, piece, subon, subhz) : lfu, rfd, rbu, lbd
+// a0, a1, a2, a3 : bastone(body, fc, test, flat, gw, gf, dg, diff, cg, common, piece, subon, subhz) : lfu, rfd, rbu, lbd
 // ```
 // Where:
 //
 // * `body`: 1 S.T.ONE, 2 S.T.OOGE mk2g
-// * `fc`, `test`, `bypass`: as in `bastooge`
+// * `fc`, `test`: as in `bastooge`
+// * `flat`: nonzero replaces the difference, common and piece/room blocks by `gw`, `gf`
+// * `gw`, `gf`: the linear gains of FLAT on W and on each face
 // * `dg`, `cg`: the broadband gains in dB of the difference and common blocks
 // * `diff`, `common`, `piece`: lists of sections for `sections`
 // * `subon`, `subhz`: the sub high-pass switch and frequency (40..200 Hz)
 //----------------------------------------------------------------------------
-bastone(body, fc, test, bypass, dg, diff, cg, common, piece, subon, subhz, a0, a1, a2, a3) =
+bastone(body, fc, test, flat, gw, gf, dg, diff, cg, common, piece, subon, subhz, a0, a1, a2, a3) =
     sam.bamodulex(w, a1f, a2f, a3f) : par(i, 4, post)
 with {
     s = 2 * a0;
@@ -340,12 +348,12 @@ with {
     f0 = body_bell(body, fc) : _, !, !;
     q = body_bell(body, fc) : !, _, !;
     g = body_bell(body, fc) : !, !, _;
-    wf = r0 : fi.svf.bell(f0, q, g) : fi.svf.ap(fc, sqrt(0.5)) : gsections(dg, diff);
-    w = select2(bypass != 0, wf, r0);
-    d(v) = select2(bypass != 0, v : bastooge_d(fc), v);
+    wp = r0 : fi.svf.bell(f0, q, g) : fi.svf.ap(fc, sqrt(0.5));
+    w = wp <: select2(flat != 0, gsections(dg, diff), *(gw));
+    d(v) = v : bastooge_d(fc);
     // ACN order: a1 = Y, a2 = Z, a3 = X
     a1f = d(r1);
     a2f = d(r2);
     a3f = d(r3);
-    post = _ <: select2(bypass != 0, gsections(cg, common) : sections(piece), _) : sub_hp(subon, subhz);
+    post = _ <: select2(flat != 0, gsections(cg, common) : sections(piece), *(gf)) : sub_hp(subon, subhz);
 };
