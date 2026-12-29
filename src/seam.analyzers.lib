@@ -104,6 +104,32 @@ panorama(l, r) = (er - el) / max(sfa_eps, er + el) with {
 vectorangle(l, r) = 0.5 * atan2(2*sfa_avg(l*r), sfa_avg(l*l) - sfa_avg(r*r));
 // process = os.osc(1000) <: _, _ : vectorangle;   // correlated -> ~pi/4
 //
+//------------------------------------------------------- MICROPHONE MATCHING ---
+// Two microphones side by side in the same field, compared as pressure probes:
+// how much louder x is than ref, and whether it is wired the other way round.
+// Ported by hand into seam-ltm grappolo_dsp.h.
+//
+// 4th-order Butterworth band-pass, lo and hi in Hz.
+mm_band(lo, hi) = fi.highpass(4, lo) : fi.lowpass(4, hi);
+mm_avg(tau) = si.smooth(ba.tau2pole(tau));
+//
+// Level of x over ref in dB, from 250 Hz to 2 kHz: above it the distance
+// between the capsules matters, below it the rumble of the room.
+// tau is the averaging time in seconds.
+leveldiff(tau, ref, x) = 10 * log10(ms(x) / ms(ref)) with {
+  ms(s) = s : mm_band(250, 2000) <: * : mm_avg(tau) : max(sfa_eps);
+};
+// process = no.noise <: _, *(0.5) : leveldiff(3.0);   // -> -6.02
+//
+// Normalized correlation of x with ref in [-1,1], from 250 to 800 Hz, where
+// the wavelength is over 40 cm and a few centimetres do not turn the sign:
+// near -1, x is inverted.
+polarity(tau, ref, x) = mm_avg(tau, a*b) / sqrt(max(sfa_eps*sfa_eps, mm_avg(tau, a*a) * mm_avg(tau, b*b))) with {
+  a = ref : mm_band(250, 800);
+  b = x : mm_band(250, 800);
+};
+// process = no.noise <: _, *(-1) : polarity(3.0);   // -> -1
+//
 //------------------------------------- ISO 266 THIRD-OCTAVE BAND ANALYZER ---
 // Band levels on the ISO 266 base-ten grid, each averaged over a time matched
 // to its own bandwidth, and the pink-reference deviation that turns a
